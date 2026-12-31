@@ -2,11 +2,11 @@
 /* Menus, hunter gallery, settings, credits, HUD and pop-up cards. */
 
 /* ================================================================
-   DEVELOPERS: paste each Facebook profile link between the quotes.
+   DEVELOPERS: names and Facebook profile links.
    ================================================================ */
 const DEVELOPERS = [
-  { name: "James Daudi", facebook: "https://www.facebook.com/nyasatech1" },
-  { name: "Philimon Isaac", facebook: "" } // <-- paste Philimon's link here
+  { name: "James Daudi", facebook: "https://www.facebook.com/share/1EAti6YsWp/" },
+  { name: "Philimon Isaac", facebook: "https://www.facebook.com/share/1VqsRQAY8Q/" }
 ];
 
 const ICONS = {
@@ -42,6 +42,7 @@ const UI = {
   home() {
     this.screen = "home";
     if (state !== "menu") Online.leave();
+    Arena.stop();
     state = "menu"; mode = "solo"; releaseInput(); checkRotate();
     if (HUNTER[save.hunter].unlock > save.unlocked) save.hunter = "spider";
     save.level = clamp(save.level, 1, save.unlocked);
@@ -61,7 +62,7 @@ const UI = {
           </div>
         </section>
         <section class="tiles">
-          <button class="tile online" data-act="online">${icon("globe")}<b>Online</b><small>20-player knockout</small></button>
+          <button class="tile online" data-act="online">${icon("globe")}<b>Online</b><small>Knockout or Arena</small></button>
           <button class="tile" data-act="hunters">${icon("bug")}<b>Hunters</b><small>${hunter.name}</small></button>
           <button class="tile" data-act="settings">${icon("gear")}<b>Settings</b><small>${DIFFICULTY[save.difficulty].label}</small></button>
           <button class="tile" data-act="credits">${icon("users")}<b>Credits</b><small>The developers</small></button>
@@ -151,9 +152,13 @@ const UI = {
 
   online() {
     this.screen = "online";
-    this.show(`${this.header("Online knockout")}<section class="card">
-      <p class="help">20 players race through the same level. When 18 reach the goal, the last 2 are knocked out and sent to a new game.
-      The rest go on until 2 champions remain.</p>
+    const arena = save.onlineMode === "arena";
+    this.show(`${this.header("Play online")}<section class="card">
+      <div class="seg modes"><button data-act="mode" data-arg="knockout" class="${arena ? "" : "on"}">Knockout · 20</button>
+        <button data-act="mode" data-arg="arena" class="${arena ? "on" : ""}">Arena · 8</button></div>
+      <p class="help">${arena
+        ? "8 players share one room. Catch the most bugs: the lowest 2 are knocked out each round, until one winner is left. Push a wall to make the room bigger."
+        : "20 players race through the same level. When 18 reach the goal, the last 2 are knocked out and sent to a new game. The rest go on until 2 champions remain."}</p>
       <h3>Pick your hunter</h3>
       <div class="picks">${ONLINE_HUNTERS.map((id) => `<button class="hunter ${id === save.onlineHunter ? "on" : ""}" data-act="pick" data-arg="${id}">
         <canvas width="240" height="180" data-preview="${id}"></canvas><b>${HUNTER[id].name}</b></button>`).join("")}</div>
@@ -166,6 +171,7 @@ const UI = {
         $("panel").querySelectorAll('[data-act="pick"]').forEach((b) => b.classList.toggle("on", b.dataset.arg === id));
         if (Online.ws) Online.send({ type: "hunter", hunter: id });
       },
+      mode: (m) => { Online.leave(); save.onlineMode = m; persist(); this.online(); },
       join: () => {
         save.name = $("nick").value.trim().slice(0, 14) || "Hunter" + Math.floor(rand(100, 999));
         persist(); goFullscreen(); Online.join();
@@ -182,17 +188,25 @@ const UI = {
     document.body.classList.toggle("phone", device() === "phone");
   },
 
-  togglePause() {
+  togglePause() { // single player only: online matches cannot be paused
+    if (isOnline()) return;
     if (state === "play") {
       state = "pause"; releaseInput();
-      const online = mode === "online";
-      this.show(`<section class="card center"><h2>${online ? "Menu" : "Paused"}</h2>${online ? '<p class="help">The race keeps going!</p>' : ""}
+      this.show(`<section class="card center"><h2>Paused</h2>
         <button class="primary" data-act="resume">${icon("play")} Resume</button>
-        <button data-act="home">${online ? "Leave game" : "Main menu"}</button></section>`, {
+        <button data-act="home">Main menu</button></section>`, {
         resume: () => { goFullscreen(); this.togglePause(); },
         home: () => this.home()
       });
     } else if (state === "pause") { state = "play"; this.showGame(); }
+  },
+
+  /* Tap twice to quit an online match; the game never stops while you decide */
+  leaveButton() {
+    const button = $("leave");
+    if (button.classList.contains("sure")) { button.classList.remove("sure"); return this.home(); }
+    button.classList.add("sure");
+    setTimeout(() => button.classList.remove("sure"), 2500);
   },
 
   showResult(won, points, n) {
@@ -210,9 +224,16 @@ const UI = {
 
   hud() {
     const playing = state === "play" || state === "pause";
-    for (const id of ["hud", "abilities", "pause"]) $(id).classList.toggle("hidden", !playing);
-    $("board").classList.toggle("hidden", !(playing && mode === "online"));
+    for (const id of ["hud", "abilities"]) $(id).classList.toggle("hidden", !playing);
+    $("pause").classList.toggle("hidden", !playing || isOnline());
+    $("leave").classList.toggle("hidden", !playing || !isOnline());
+    $("emotes").classList.toggle("hidden", !playing || mode !== "arena");
+    document.body.classList.toggle("arena", mode === "arena");
+    $("board").classList.toggle("hidden", !(playing && isOnline()));
     if (!playing) return;
+    $("dash").classList.toggle("cool", dashCool > 0);
+    $("special").classList.toggle("cool", specialCool > 0);
+    if (mode === "arena") return Arena.hud();
     $("lvl").textContent = mode === "online" ? `Round ${level.n}` : `Level ${level.n}`;
     $("habitat").textContent = level.habitat.name;
     $("goal").textContent = `${caught}/${level.goal}`;
@@ -245,6 +266,10 @@ function updateChainStraight(h) {
 
 /* ---------- start-up ---------- */
 $("pause").onclick = (e) => { e.target.blur(); UI.togglePause(); };
+$("leave").onclick = (e) => { e.target.blur(); UI.leaveButton(); };
+document.querySelectorAll("[data-emote]").forEach((b) => {
+  b.addEventListener("pointerdown", (e) => { e.preventDefault(); Arena.emote(Number(b.dataset.emote)); });
+});
 window.addEventListener("orientationchange", () => setTimeout(resize, 250));
 resize();
 UI.home();
